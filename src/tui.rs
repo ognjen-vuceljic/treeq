@@ -501,7 +501,7 @@ pub fn run_xml_tui(node: &XmlNode, opts: TuiOpts) -> io::Result<TuiExit> {
         None => Default::default(),
     };
     let mut lines = Vec::new();
-    flatten_xml(node, &[], 0, &collapsed, &mut lines);
+    flatten_xml(node, &[], 0, &collapsed, false, &mut lines);
     let mut state = initial_state(
         lines,
         collapsed,
@@ -792,18 +792,60 @@ mod tests {
         assert_eq!(keys_in_order(&state), ["a", "[0]", "[1]", "[2]", "b", "c"]);
     }
 
-    #[test]
-    fn s_does_nothing_for_xml_but_says_so() {
-        let (mut state, _node) = sort_fixture();
-        state.is_json = false;
-        let before = keys_in_order(&state);
-        press(&mut state, KeyCode::Char('s'), KeyModifiers::NONE);
-        assert!(!state.sort_keys);
-        assert_eq!(keys_in_order(&state), before);
-        assert_eq!(
-            state.status_message.as_deref(),
-            Some("sort keys: not available for XML")
+    const SORT_XML: &str = r#"<r z="1" a="2"><item n="1"/><beta>b</beta><item n="0"/><note>x <zz/> y <aa/></note></r>"#;
+
+    fn sorted_xml_state() -> (AppState<'static>, &'static XmlNode) {
+        let doc = roxmltree::Document::parse(SORT_XML).unwrap();
+        let node: &'static XmlNode = Box::leak(Box::new(XmlNode::from_document(&doc).unwrap()));
+        let mut lines = Vec::new();
+        flatten::flatten_xml(node, &[], 0, &HashSet::new(), false, &mut lines);
+        let state = initial_state(
+            lines,
+            HashSet::new(),
+            HashSet::new(),
+            HashSet::new(),
+            Vec::new(),
+            false,
+            false,
+            false,
+            state::Source::Xml(node),
         );
+        (state, node)
+    }
+
+    fn press_s_xml(state: &mut AppState, node: &XmlNode) {
+        press(state, KeyCode::Char('s'), KeyModifiers::NONE);
+        state::rebuild_xml_lines(state, node);
+    }
+
+    #[test]
+    fn s_sorts_xml_attributes_and_elements_by_name_keeping_their_indexes() {
+        let (mut state, node) = sorted_xml_state();
+        let before = keys_in_order(&state);
+        press_s_xml(&mut state, node);
+        assert_eq!(
+            keys_in_order(&state),
+            [
+                "@a", "@z", "beta", "item[0]", "@n", "item[1]", "@n", "note", "#text[0]", "zz",
+                "#text[1]", "aa"
+            ],
+            "mixed content in note keeps document order"
+        );
+        assert_eq!(state.status_message.as_deref(), Some("keys sorted"));
+        press_s_xml(&mut state, node);
+        assert_eq!(keys_in_order(&state), before);
+    }
+
+    #[test]
+    fn the_cursor_stays_on_the_same_xml_element_when_sorting() {
+        let (mut state, node) = sorted_xml_state();
+        state.cursor = state
+            .lines
+            .iter()
+            .position(|l| l.path == ["item[1]"])
+            .unwrap();
+        press_s_xml(&mut state, node);
+        assert_eq!(state.lines[state.cursor].path, ["item[1]"]);
     }
 
     #[test]
@@ -1024,7 +1066,7 @@ mod tests {
             crate::xml_tree::XmlNode::from_document(&doc).unwrap(),
         ));
         let mut lines = Vec::new();
-        flatten::flatten_xml(node, &[], 0, &HashSet::new(), &mut lines);
+        flatten::flatten_xml(node, &[], 0, &HashSet::new(), false, &mut lines);
         let mut containers = HashSet::new();
         flatten::collect_container_paths_xml(node, &[], &mut containers);
         let state = initial_state(
