@@ -97,7 +97,7 @@ impl<'a> Key<'a> {
             (Key::Number(a), Key::Number(b)) => a.total_cmp(b),
             (Key::Number(_), _) => Ordering::Less,
             (_, Key::Number(_)) => Ordering::Greater,
-            (Key::Text(a), Key::Text(b)) => a.cmp(b),
+            (Key::Text(a), Key::Text(b)) => a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b)),
             (Key::Json(a), Key::Json(b)) => super::table::compare_values(a, b),
             (Key::Text(_), Key::Json(_)) => Ordering::Less,
             (Key::Json(_), Key::Text(_)) => Ordering::Greater,
@@ -249,7 +249,7 @@ pub(super) fn open(state: &mut AppState) {
     };
     let mut path = real_path(line).to_vec();
     let mut prompt = prompt_for(state, path.clone());
-    if prompt.is_err() && !line.has_children && path.pop().is_some() {
+    if prompt.is_err() && line.count_label.is_none() && path.pop().is_some() {
         prompt = prompt_for(state, path);
     }
     match prompt {
@@ -323,11 +323,11 @@ mod tests {
         let values = ["120.00", "b", "", "9.99", "NaN", "0.50", "a"];
         assert_eq!(
             numbers(&values, false),
-            ["0.50", "9.99", "120.00", "NaN", "a", "b", ""]
+            ["0.50", "9.99", "120.00", "a", "b", "NaN", ""]
         );
         assert_eq!(
             numbers(&values, true),
-            ["b", "a", "NaN", "120.00", "9.99", "0.50", ""]
+            ["NaN", "b", "a", "120.00", "9.99", "0.50", ""]
         );
     }
 }
