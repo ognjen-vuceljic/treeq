@@ -168,6 +168,7 @@ lines, precise search-match highlighting, and a truecolor palette:
 | `Shift+C` | Collapse every ancestor up to the root |
 | `c` | Collapse all |
 | `e` | Expand all |
+| `S` | Sort only the children of the node under the cursor (a leaf uses its parent): `←`/`→` pick name, value, `@attribute` or child field, `↑` moves to the parent, `Enter` cycles ascending, descending, off. Numbers sort as numbers, missing values last. View only, XML and JSON; the node shows e.g. `↑@price`, and sorts survive reload. Mixed XML text is not reordered |
 | `s` | Toggle alphabetical order for object keys, or XML attributes and elements by name (view only; arrays and mixed-content elements keep their order; the cursor stays on its node) |
 | `V` | Enter visual-line select mode: `j`/`k` extend the selection; `l`/`h`/`c`/`e` apply to every selected line, `Y` copies one jq filter for all of them (siblings of one array become `.a[0,2]`, anything else `.a, .b.c`), then return to normal mode; `Esc`/`V` cancels |
 | `H` / `M` / `L` | Jump to the top / middle / bottom of the visible viewport |

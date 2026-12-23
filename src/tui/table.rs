@@ -303,7 +303,7 @@ fn type_rank(n: &JsonNode) -> u8 {
     }
 }
 
-fn compare_values(a: &JsonNode, b: &JsonNode) -> std::cmp::Ordering {
+pub(super) fn compare_values(a: &JsonNode, b: &JsonNode) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match type_rank(a).cmp(&type_rank(b)) {
         Ordering::Equal => {}

@@ -1,3 +1,4 @@
+use super::node_sort::{NodeSort, Sorts, sort_json, sort_xml};
 use super::state::Line;
 use crate::color::Color as TqColor;
 use crate::json_tree::{JsonNode, JsonScalar, escape_display_str};
@@ -49,6 +50,13 @@ const ARRAY_PREVIEW_LIMIT: usize = 200;
 /// `keys::handle_key` checks, so a real key spelled the same way can't collide.
 const ARRAY_TRUNCATION_LABEL: &str = "\u{2026}more";
 
+/// How to order what gets listed: `s` (every object) and `S` (chosen nodes).
+#[derive(Clone, Copy)]
+pub(super) struct Order<'a> {
+    pub(super) keys: bool,
+    pub(super) nodes: &'a Sorts,
+}
+
 pub(super) fn flatten_json(
     node: &JsonNode,
     path: &[String],
@@ -56,6 +64,22 @@ pub(super) fn flatten_json(
     collapsed: &HashSet<Vec<String>>,
     array_overrides: &HashSet<Vec<String>>,
     sorted: bool,
+    out: &mut Vec<Line>,
+) {
+    let order = Order {
+        keys: sorted,
+        nodes: &Sorts::new(),
+    };
+    flatten_json_in(node, path, depth, collapsed, array_overrides, order, out);
+}
+
+pub(super) fn flatten_json_in(
+    node: &JsonNode,
+    path: &[String],
+    depth: usize,
+    collapsed: &HashSet<Vec<String>>,
+    array_overrides: &HashSet<Vec<String>>,
+    order: Order,
     out: &mut Vec<Line>,
 ) {
     let is_array = matches!(node, JsonNode::Array(_));
@@ -68,8 +92,11 @@ pub(super) fn flatten_json(
             .collect(),
         JsonNode::Scalar(_) => return,
     };
-    if sorted && !is_array {
+    if order.keys && !is_array {
         entries.sort_by(|a, b| a.0.cmp(&b.0)); // stable; arrays keep their order
+    }
+    if let Some(sort) = order.nodes.get(path) {
+        sort_json(&mut entries, sort);
     }
     let total = entries.len();
     let visible = if is_array && !array_overrides.contains(path) {
@@ -99,6 +126,7 @@ pub(super) fn flatten_json(
             JsonNode::Array(items) if !items.is_empty() => Some(format!("[{}]", items.len())),
             _ => None,
         };
+        let count_label = marked(count_label, order.nodes.get(&child_path));
         out.push(Line {
             depth,
             key: escape_display_str(&label),
@@ -110,13 +138,13 @@ pub(super) fn flatten_json(
             type_label: json_type_label(child),
         });
         if has_children && !collapsed.contains(&child_path) {
-            flatten_json(
+            flatten_json_in(
                 child,
                 &child_path,
                 depth + 1,
                 collapsed,
                 array_overrides,
-                sorted,
+                order,
                 out,
             );
         }
@@ -159,6 +187,14 @@ fn xml_children(node: &XmlNode, sorted: bool) -> Vec<(&XmlNode, String)> {
     children
 }
 
+/// A sorted node says so next to its child count.
+fn marked(count: Option<String>, sort: Option<&NodeSort>) -> Option<String> {
+    match (count, sort) {
+        (Some(count), Some(sort)) => Some(format!("{count} {}", sort.marker())),
+        (count, _) => count,
+    }
+}
+
 pub(super) fn flatten_xml(
     node: &XmlNode,
     path: &[String],
@@ -167,7 +203,22 @@ pub(super) fn flatten_xml(
     sorted: bool,
     out: &mut Vec<Line>,
 ) {
-    for (name, value) in xml_attributes(node, sorted) {
+    let order = Order {
+        keys: sorted,
+        nodes: &Sorts::new(),
+    };
+    flatten_xml_in(node, path, depth, collapsed, order, out);
+}
+
+pub(super) fn flatten_xml_in(
+    node: &XmlNode,
+    path: &[String],
+    depth: usize,
+    collapsed: &HashSet<Vec<String>>,
+    order: Order,
+    out: &mut Vec<Line>,
+) {
+    for (name, value) in xml_attributes(node, order.keys) {
         let segment = format!("@{name}");
         let mut attr_path = path.to_vec();
         attr_path.push(segment.clone());
@@ -183,7 +234,11 @@ pub(super) fn flatten_xml(
             type_label: format!("attribute ({len} char{})", plural_suffix(len)),
         });
     }
-    for (child, segment) in xml_children(node, sorted) {
+    let mut children = xml_children(node, order.keys);
+    if let Some(sort) = order.nodes.get(path) {
+        sort_xml(&mut children, sort);
+    }
+    for (child, segment) in children {
         let mut child_path = path.to_vec();
         child_path.push(segment.clone());
         let has_children = !child.children.is_empty();
@@ -201,11 +256,14 @@ pub(super) fn flatten_xml(
             path: child_path.clone(),
             has_children,
             is_array_summary: false,
-            count_label: has_children.then(|| format!("({})", child.children.len())),
+            count_label: marked(
+                has_children.then(|| format!("({})", child.children.len())),
+                order.nodes.get(&child_path),
+            ),
             type_label: xml_type_label(child),
         });
         if (has_children || !child.attributes.is_empty()) && !collapsed.contains(&child_path) {
-            flatten_xml(child, &child_path, depth + 1, collapsed, sorted, out);
+            flatten_xml_in(child, &child_path, depth + 1, collapsed, order, out);
         }
     }
 }

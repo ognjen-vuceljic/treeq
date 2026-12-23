@@ -841,6 +841,8 @@ fn render_tree(frame: &mut Frame, area: Rect, state: &AppState) {
         RtLine::from(format!(":{input}"))
     } else if let Some(e) = &state.export {
         RtLine::from(e.prompt_text())
+    } else if let Some(p) = &state.node_sort.prompt {
+        RtLine::from(p.text(&state.node_sort.map))
     } else if state.searching {
         RtLine::from(format!("/{}", state.search))
     } else if let Some(f) = state
@@ -875,6 +877,8 @@ fn render_tree(frame: &mut Frame, area: Rect, state: &AppState) {
     };
     let (pill, pill_bg) = if state.pick_mode {
         ("PICK", Color::Rgb(198, 120, 221))
+    } else if state.node_sort.prompt.is_some() {
+        ("SORT", Color::Rgb(229, 192, 123))
     } else if state.export.is_some() {
         ("WRITE", Color::Rgb(229, 192, 123))
     } else if state.searching || state.goto_input.is_some() || state.filter_typing {
@@ -1031,6 +1035,7 @@ mod tests {
             export: None,
 
             table: None,
+            node_sort: Default::default(),
             pending_cursor_occurrence: 0,
             awaiting_depth: false,
             inspect_scroll: std::cell::Cell::new(0),

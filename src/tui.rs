@@ -2,6 +2,7 @@ mod export;
 mod flatten;
 mod history;
 mod keys;
+mod node_sort;
 mod render;
 mod state;
 mod table;
@@ -42,13 +43,15 @@ pub struct SavedUi {
     array_overrides: HashSet<Vec<String>>,
     tags: HashMap<Vec<String>, u8>,
     cursor_path: Option<Vec<String>>,
+    sort_keys: bool,
+    node_sorts: node_sort::Sorts,
     /// Shown in the status bar on the next start (e.g. a reload error).
     pub message: Option<String>,
 }
 
 pub enum TuiExit {
     Done(Option<String>),
-    Reload(SavedUi),
+    Reload(Box<SavedUi>),
 }
 
 pub struct TuiOpts {
@@ -79,6 +82,8 @@ fn save_ui(state: &AppState) -> SavedUi {
                 l.path.clone()
             }
         }),
+        sort_keys: state.sort_keys,
+        node_sorts: state.node_sort.map.clone(),
         message: None,
     }
 }
@@ -93,6 +98,13 @@ fn restored(
 }
 
 fn finish_restore(state: &mut AppState, saved: SavedUi) {
+    state.sort_keys = saved.sort_keys;
+    state.node_sort.map = saved.node_sorts;
+    match state.source {
+        state::Source::Json(node) => rebuild_json_lines(state, node),
+        state::Source::Xml(node) => state::rebuild_xml_lines(state, node),
+        state::Source::None => {}
+    }
     if !saved.tags.is_empty() {
         state::ensure_all_paths(state);
     }
@@ -228,7 +240,7 @@ where
             // doesn't see every key twice (issue #125).
             let event = match next_event(watcher.as_mut())? {
                 Next::Event(e) => e,
-                Next::FileChanged => return Ok(TuiExit::Reload(save_ui(&state))),
+                Next::FileChanged => return Ok(TuiExit::Reload(Box::new(save_ui(&state)))),
             };
             if let Event::Mouse(m) = event {
                 handle_mouse(&mut state, m);
@@ -244,7 +256,7 @@ where
                     && key.modifiers.is_empty()
                     && !modal_active(&state)
                 {
-                    return Ok(TuiExit::Reload(save_ui(&state)));
+                    return Ok(TuiExit::Reload(Box::new(save_ui(&state))));
                 }
                 let quit = handle_key_event(&mut state, key);
                 if key_may_change_lines(&state, &key) {
@@ -333,6 +345,7 @@ fn modal_active(state: &AppState) -> bool {
         || state.filter_typing
         || state.goto_input.is_some()
         || state.export.is_some()
+        || state.node_sort.prompt.is_some()
         || state.table.is_some()
         || state.awaiting_depth
         || state.visual_anchor.is_some()
@@ -413,6 +426,7 @@ fn initial_state<'a>(
         export: None,
 
         table: None,
+        node_sort: Default::default(),
         pending_cursor_occurrence: 0,
         awaiting_depth: false,
         inspect_scroll: std::cell::Cell::new(0),
@@ -1896,5 +1910,115 @@ mod tests {
             "{}",
             title(&state)
         );
+    }
+
+    const ITEMS_XML: &str = r#"<o><items><item price="120.00"><title>b</title></item><item price="9.99"><title>c</title></item><item><title>a</title></item></items><note>x <b/> y <a/></note></o>"#;
+
+    /// `keys` pressed with the cursor on `path`, rebuilding like the loop does.
+    fn press_on(state: &mut AppState, path: &[&str], keys: &[KeyCode]) {
+        let at = |l: &state::Line| l.path.iter().map(String::as_str).eq(path.iter().copied());
+        state.cursor = state.lines.iter().position(at).unwrap();
+        for key in keys {
+            handle_key(state, *key);
+            match state.source {
+                state::Source::Json(n) => rebuild_json_lines(state, n),
+                state::Source::Xml(n) => state::rebuild_xml_lines(state, n),
+                state::Source::None => {}
+            }
+        }
+    }
+
+    fn child_order(state: &AppState, parent: &str) -> Vec<String> {
+        state
+            .lines
+            .iter()
+            .filter(|l| l.path.len() == 2 && l.path[0] == parent)
+            .map(|l| l.path[1].clone())
+            .collect()
+    }
+
+    const S: KeyCode = KeyCode::Char('S');
+
+    #[test]
+    fn capital_s_sorts_one_nodes_children_by_attribute_up_down_off() {
+        let (mut state, _) = xml_export_fixture(ITEMS_XML);
+        // choices for items: name, @price, title
+        let by_price = [S, KeyCode::Right, KeyCode::Enter];
+        press_on(&mut state, &["items"], &by_price);
+        assert_eq!(
+            child_order(&state, "items"),
+            ["item[1]", "item[0]", "item[2]"]
+        );
+        assert!(drawn(&state, 60, 30).contains("items (3) ↑@price"));
+        assert_eq!(state.lines[state.cursor].path, ["items"]);
+        press_on(&mut state, &["items"], &[S, KeyCode::Enter]);
+        assert_eq!(
+            child_order(&state, "items"),
+            ["item[0]", "item[1]", "item[2]"]
+        );
+        press_on(&mut state, &["items"], &[S, KeyCode::Enter]);
+        assert_eq!(
+            child_order(&state, "items"),
+            ["item[0]", "item[1]", "item[2]"]
+        );
+        assert!(state.node_sort.map.is_empty());
+    }
+
+    #[test]
+    fn a_leaf_opens_its_parents_sort_and_child_fields_are_choices() {
+        let (mut state, _) = xml_export_fixture(ITEMS_XML);
+        let by_title = [S, KeyCode::Left, KeyCode::Enter];
+        press_on(&mut state, &["items", "item[0]", "title"], &[S]);
+        assert!(state.node_sort.prompt.is_none() || state.node_sort.map.is_empty());
+        handle_key(&mut state, KeyCode::Esc);
+        press_on(&mut state, &["items"], &by_title);
+        assert_eq!(
+            child_order(&state, "items"),
+            ["item[2]", "item[0]", "item[1]"]
+        );
+    }
+
+    #[test]
+    fn mixed_content_is_not_reordered() {
+        let (mut state, _) = xml_export_fixture(ITEMS_XML);
+        press_on(&mut state, &["note"], &[S]);
+        assert!(state.node_sort.prompt.is_none());
+        assert_eq!(
+            state.status_message.as_deref(),
+            Some("sort: mixed text keeps document order")
+        );
+    }
+
+    #[test]
+    fn up_in_the_prompt_sorts_the_parent_including_the_root() {
+        let (mut state, _) = xml_export_fixture("<r><b><x/><y/></b><a/></r>");
+        press_on(&mut state, &["b"], &[S, KeyCode::Up, KeyCode::Enter]);
+        assert_eq!(state.lines[0].path, ["a"]);
+    }
+
+    #[test]
+    fn json_arrays_sort_by_field_before_the_preview_limit() {
+        let items: Vec<String> = (0..250).map(|i| format!(r#"{{"n":{i}}}"#)).collect();
+        let mut state = table_state(&format!(r#"{{"a":[{}]}}"#, items.join(",")));
+        press_on(&mut state, &["a"], &[S, KeyCode::Enter]);
+        press_on(&mut state, &["a"], &[S, KeyCode::Enter]);
+        assert_eq!(
+            child_order(&state, "a")[0],
+            "[249]",
+            "descending over all 250"
+        );
+    }
+
+    #[test]
+    fn node_and_key_sorts_survive_a_reload() {
+        let mut state = table_state(r#"{"b":1,"a":[2,1]}"#);
+        press_on(&mut state, &["a"], &[KeyCode::Char('s'), S, KeyCode::Enter]);
+        let before: Vec<_> = state.lines.iter().map(|l| l.path.clone()).collect();
+        let saved = save_ui(&state);
+        let mut fresh = table_state(r#"{"b":1,"a":[2,1]}"#);
+        finish_restore(&mut fresh, saved);
+        let after: Vec<_> = fresh.lines.iter().map(|l| l.path.clone()).collect();
+        assert_eq!(before, after);
+        assert_eq!(after[1], ["a", "[1]"]);
     }
 }
