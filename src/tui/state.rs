@@ -1,4 +1,4 @@
-use super::flatten::{flatten_json, flatten_xml};
+use super::flatten::{Order, flatten_json_in, flatten_xml_in};
 use crate::color::Color as TqColor;
 use crate::json_tree::JsonNode;
 use crate::xml_tree::XmlNode;
@@ -185,6 +185,8 @@ pub(super) struct AppState<'a> {
     pub(super) visual_anchor: Option<usize>,
     /// `s`: show object keys alphabetically (view only; JSON/YAML/TOML).
     pub(super) sort_keys: bool,
+    /// `S`: sorts applied to single nodes, and the prompt choosing one.
+    pub(super) node_sort: super::node_sort::NodeSorts,
 
     /// `[` / `]` / `Ctrl+o`: where big cursor jumps came from.
     pub(super) history: super::history::JumpHistory,
@@ -199,9 +201,9 @@ pub(super) struct AppState<'a> {
 pub(super) const HELP_LEGEND: &[(&str, &str)] = &[
     ("↑ / ↓", "move cursor (or j/k)"),
     ("g", "count-jump: digits+↑/↓; gg/G: first/last"),
-    ("Tab / Space", "collapse / expand (or h/l)"),
-    ("Backspace", "collapse parent"),
-    ("Shift+C", "collapse ancestors"),
+    ("Tab / Space", "open ▾ / close ▸ a node (or h/l)"),
+    ("Backspace", "collapse parent (Shift+C: all ancestors)"),
+    ("S", "sort this node's children by a key"),
     ("/", "fuzzy search (Tab: cycle; n/N: repeat)"),
     ("F / : / &", "search popup / jump to path / filter"),
     ("i", "inspect node (type, path, tag, full value)"),
@@ -280,13 +282,16 @@ pub(super) fn expand_filter_matches(state: &mut AppState) {
 
 pub(super) fn rebuild_json_lines(state: &mut AppState, node: &JsonNode) {
     let mut lines = Vec::new();
-    flatten_json(
+    flatten_json_in(
         node,
         &[],
         0,
         &state.collapsed,
         &state.array_overrides,
-        state.sort_keys,
+        Order {
+            keys: state.sort_keys,
+            nodes: &state.node_sort.map,
+        },
         &mut lines,
     );
     state.lines = lines;
@@ -297,7 +302,11 @@ pub(super) fn rebuild_json_lines(state: &mut AppState, node: &JsonNode) {
 
 pub(super) fn rebuild_xml_lines(state: &mut AppState, node: &XmlNode) {
     let mut lines = Vec::new();
-    flatten_xml(node, &[], 0, &state.collapsed, state.sort_keys, &mut lines);
+    let order = Order {
+        keys: state.sort_keys,
+        nodes: &state.node_sort.map,
+    };
+    flatten_xml_in(node, &[], 0, &state.collapsed, order, &mut lines);
     state.lines = lines;
     apply_filter(state);
     apply_pending_cursor_path(state);
@@ -426,6 +435,7 @@ mod tests {
             export: None,
 
             table: None,
+            node_sort: Default::default(),
             pending_cursor_occurrence: 0,
             awaiting_depth: false,
             inspect_scroll: std::cell::Cell::new(0),

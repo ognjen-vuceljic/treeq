@@ -601,7 +601,7 @@ fn run_json_tree(tree: &JsonNode, input_len: usize, args: &Args, reload: Reload<
                         Ok(_) => "reload kept the old view: --path no longer exists".to_string(),
                         Err(e) => format!("reload failed: {}", e.lines().next().unwrap_or("")),
                     });
-                    saved = Some(ui);
+                    saved = Some(*ui);
                     continue;
                 }
                 Err(e) => die(format!("error: {e}")),
@@ -719,7 +719,7 @@ fn run_xml(input: String, args: &Args) {
                         Ok(_) => "reload kept the old view: --path no longer exists".to_string(),
                         Err(e) => format!("reload failed: {}", e.lines().next().unwrap_or("")),
                     });
-                    saved = Some(ui);
+                    saved = Some(*ui);
                     continue;
                 }
                 Err(e) => die(format!("error: {e}")),

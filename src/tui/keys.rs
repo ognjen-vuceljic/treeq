@@ -961,6 +961,9 @@ pub(super) fn handle_key(state: &mut AppState, key: KeyCode) -> bool {
         state.cursor = 0;
         return false;
     }
+    if state.node_sort.prompt.is_some() {
+        return super::node_sort::handle(state, key);
+    }
     if state.export.is_some() {
         return super::export::handle(state, key);
     }
@@ -1145,6 +1148,7 @@ pub(super) fn handle_key(state: &mut AppState, key: KeyCode) -> bool {
         KeyCode::Char('c') => collapse_all(state),
         KeyCode::Char('e') => expand_all(state),
         KeyCode::Char('s') => toggle_sort_keys(state),
+        KeyCode::Char('S') => super::node_sort::open(state),
 
         KeyCode::Char('[') => super::history::step(state, super::history::Dir::Back),
         KeyCode::Char(']') => super::history::step(state, super::history::Dir::Forward),
@@ -1419,6 +1423,7 @@ mod tests {
             export: None,
 
             table: None,
+            node_sort: Default::default(),
             pending_cursor_occurrence: 0,
             awaiting_depth: false,
             inspect_scroll: std::cell::Cell::new(0),
@@ -1910,6 +1915,7 @@ mod tests {
             export: None,
 
             table: None,
+            node_sort: Default::default(),
             pending_cursor_occurrence: 0,
             awaiting_depth: false,
             inspect_scroll: std::cell::Cell::new(0),
@@ -1958,6 +1964,7 @@ mod tests {
             export: None,
 
             table: None,
+            node_sort: Default::default(),
             pending_cursor_occurrence: 0,
             awaiting_depth: false,
             inspect_scroll: std::cell::Cell::new(0),
@@ -2776,6 +2783,7 @@ mod tests {
             export: None,
 
             table: None,
+            node_sort: Default::default(),
             pending_cursor_occurrence: 0,
             awaiting_depth: false,
             inspect_scroll: std::cell::Cell::new(0),
@@ -2885,6 +2893,7 @@ mod tests {
             export: None,
 
             table: None,
+            node_sort: Default::default(),
             pending_cursor_occurrence: 0,
             awaiting_depth: false,
             inspect_scroll: std::cell::Cell::new(0),
@@ -3194,6 +3203,7 @@ mod tests {
             export: None,
 
             table: None,
+            node_sort: Default::default(),
             pending_cursor_occurrence: 0,
             awaiting_depth: false,
             inspect_scroll: std::cell::Cell::new(0),
