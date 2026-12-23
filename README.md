@@ -162,7 +162,7 @@ lines, precise search-match highlighting, and a truecolor palette:
 | `j` / `k` | Move cursor (vim alias) |
 | `g` | Count-prefixed jump: type digits, then `↑`/`↓` to move that many lines |
 | `gg` / `G` | Jump to the first / last line (`g5g` or `g5G` jumps to an absolute line) |
-| `Tab` / `Space` | Collapse/expand current node |
+| `Tab` / `Space` | Collapse/expand current node (`▾` marks an open node, `▸` a closed one) |
 | `h` / `l` | Collapse current node (or jump to its parent if already collapsed) / expand current node (vim alias) |
 | `Backspace` | Collapse nearest parent, move cursor there |
 | `Shift+C` | Collapse every ancestor up to the root |

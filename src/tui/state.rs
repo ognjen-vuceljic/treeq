@@ -199,7 +199,7 @@ pub(super) struct AppState<'a> {
 pub(super) const HELP_LEGEND: &[(&str, &str)] = &[
     ("↑ / ↓", "move cursor (or j/k)"),
     ("g", "count-jump: digits+↑/↓; gg/G: first/last"),
-    ("Tab / Space", "collapse / expand (or h/l)"),
+    ("Tab / Space", "open ▾ / close ▸ a node (or h/l)"),
     ("Backspace", "collapse parent"),
     ("Shift+C", "collapse ancestors"),
     ("/", "fuzzy search (Tab: cycle; n/N: repeat)"),
