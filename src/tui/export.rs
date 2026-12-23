@@ -25,16 +25,27 @@ impl ExportPrompt {
 }
 
 /// `(file contents, extension)` for the node under the cursor.
-fn content_at_cursor(state: &AppState) -> Option<(String, &'static str)> {
+/// A name ending in `.xml` (JSON input) or `.json` (XML input) converts.
+fn content_at_cursor(state: &AppState, name: &str) -> Option<(String, &'static str)> {
     let path = real_path(state.lines.get(state.cursor)?);
     match state.source {
         Source::Json(root) => {
             let compact = crate::json_tree::to_compact_json(json_at(root, path)?);
+            if name.ends_with(".xml") {
+                let node = crate::convert::json_to_xml(json_at(root, path)?);
+                return Some((crate::xml_tree::to_xml_string(&node) + "\n", "xml"));
+            }
             let value: serde_json::Value = serde_json::from_str(&compact).ok()?;
             Some((serde_json::to_string_pretty(&value).ok()? + "\n", "json"))
         }
         Source::Xml(root) => {
             let is_attr = path.last().is_some_and(|s| s.starts_with('@'));
+            if name.ends_with(".json") && !is_attr {
+                let node = super::node_sort::xml_at(root, path)?;
+                let compact = crate::json_tree::to_compact_json(&crate::convert::xml_to_json(node));
+                let value: serde_json::Value = serde_json::from_str(&compact).ok()?;
+                return Some((serde_json::to_string_pretty(&value).ok()? + "\n", "json"));
+            }
             let ext = if is_attr { "txt" } else { "xml" };
             Some((xml_text_at(root, path)? + "\n", ext))
         }
@@ -64,7 +75,7 @@ pub(super) fn open(state: &mut AppState) {
         state.status_message = Some("write: not available in pick mode".to_string());
         return;
     }
-    let Some((_, ext)) = content_at_cursor(state) else {
+    let Some((_, ext)) = content_at_cursor(state, "") else {
         state.status_message = Some("nothing to write".to_string());
         return;
     };
@@ -110,7 +121,7 @@ fn commit(state: &mut AppState) {
         return;
     }
     state.export = None;
-    state.status_message = Some(match content_at_cursor(state) {
+    state.status_message = Some(match content_at_cursor(state, &name) {
         None => "nothing to write".to_string(),
         Some((text, _)) => match std::fs::write(&name, &text) {
             Ok(()) => format!("wrote {} bytes to {name}", text.len()),

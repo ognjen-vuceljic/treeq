@@ -208,7 +208,7 @@ fn xml_choices(node: &XmlNode) -> Option<Vec<SortBy>> {
     (node.children.len() > 1).then_some(out)
 }
 
-fn xml_at<'a>(root: &'a XmlNode, path: &[String]) -> Option<&'a XmlNode> {
+pub(super) fn xml_at<'a>(root: &'a XmlNode, path: &[String]) -> Option<&'a XmlNode> {
     path.iter().try_fold(root, |node, segment| {
         let at = child_segments(node).iter().position(|s| s == segment)?;
         Some(&node.children[at])

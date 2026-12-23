@@ -12,6 +12,7 @@ pub enum Format {
     Toml,
 
     Jsonc,
+    Csv,
 }
 
 /// File extension wins; otherwise sniff the content. Only ever picks YAML or
@@ -29,6 +30,7 @@ pub fn detect_format(input: &str, file: Option<&Path>) -> Option<Format> {
         Some("toml") => return Some(Format::Toml),
 
         Some("jsonc") => return Some(Format::Jsonc),
+        Some("csv" | "tsv") => return Some(Format::Csv),
         _ => {}
     }
     if first == '<' {

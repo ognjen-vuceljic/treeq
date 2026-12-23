@@ -18,6 +18,8 @@ const MAX_SELECTED_WIDTH: usize = 60;
 const SEPARATOR: &str = " │ ";
 
 pub(super) struct TableView {
+    /// Rows built for this view (XML); `None` when they live in the document.
+    owned: Option<Vec<JsonNode>>,
     pub(super) path: Vec<String>,
     /// Columns in display order (`base_columns`, or sorted by name with `S`).
     pub(super) columns: Vec<String>,
@@ -350,7 +352,10 @@ pub(super) fn sorted_order(items: &[JsonNode], column: &str, desc: bool) -> Vec<
     order
 }
 
-pub(super) fn items_at<'a>(state: &AppState<'a>, path: &[String]) -> Option<&'a [JsonNode]> {
+pub(super) fn items_at<'s>(state: &'s AppState, path: &[String]) -> Option<&'s [JsonNode]> {
+    if let Some(rows) = state.table.as_ref().and_then(|t| t.owned.as_deref()) {
+        return Some(rows);
+    }
     let Source::Json(root) = state.source else {
         return None;
     };
@@ -365,17 +370,25 @@ pub(super) fn open(state: &mut AppState) {
         return;
     };
     let path = real_path(line).to_vec();
-    if !state.is_json {
-        state.status_message = Some("table: not available for XML".to_string());
-        return;
-    }
-    let Some(columns) = items_at(state, &path).and_then(columns_of) else {
-        state.status_message = Some("table: needs an array of objects".to_string());
+    let owned = match state.source {
+        Source::Xml(root) => {
+            super::node_sort::xml_at(root, &path).and_then(crate::convert::xml_rows)
+        }
+        _ => None,
+    };
+    let items = owned.as_deref().or_else(|| items_at(state, &path));
+    let Some(columns) = items.and_then(columns_of) else {
+        state.status_message = Some(if state.is_json {
+            "table: needs an array of objects".to_string()
+        } else {
+            "table: needs an element with child elements".to_string()
+        });
         return;
     };
-    let rows = items_at(state, &path).map_or(0, <[JsonNode]>::len);
+    let rows = items.map_or(0, <[JsonNode]>::len);
     state.table = Some(TableView {
         path,
+        owned,
         base_columns: columns.clone(),
         columns,
         sort: None,
@@ -450,14 +463,15 @@ fn sort_rows(state: &mut AppState) {
         Some((n, true)) if *n == name => None,
         _ => Some((name, false)),
     };
+    let order = match &next {
+        Some((n, desc)) => sorted_order(items, n, *desc),
+        None => Vec::new(),
+    };
     let Some(view) = state.table.as_mut() else {
         return;
     };
     let current = item_index(view, view.row);
-    view.order = match &next {
-        Some((n, desc)) => sorted_order(items, n, *desc),
-        None => Vec::new(),
-    };
+    view.order = order;
     view.sort = next;
     view.row = view
         .order
@@ -512,6 +526,7 @@ mod tests {
     fn view(columns: &[&str], rows: usize) -> TableView {
         let columns: Vec<String> = columns.iter().map(|c| c.to_string()).collect();
         TableView {
+            owned: None,
             path: vec![],
             base_columns: columns.clone(),
             columns,

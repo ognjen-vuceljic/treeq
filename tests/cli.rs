@@ -1405,3 +1405,46 @@ fn watch_conflicts_with_one_shot_output_modes() {
     assert_ne!(code, 0);
     assert!(err.contains("cannot be used"), "{err}");
 }
+
+fn stdin_output(args: &[&str], input: &str) -> (bool, String) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_treeq"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+    )
+}
+
+#[test]
+fn to_converts_xml_json_and_csv() {
+    let (ok, out) = stdin_output(&["--to", "json"], r#"<a k="1"><b>2</b></a>"#);
+    assert!(ok && out.contains("\"@k\": \"1\""), "{out}");
+    let (ok, out) = stdin_output(&["--to", "xml"], r#"{"a":{"b":[1,2]}}"#);
+    assert!(ok && out == "<a>\n  <b>1</b>\n  <b>2</b>\n</a>\n", "{out}");
+    let (ok, out) = stdin_output(&["--format", "csv", "--to", "json"], "n,c\n1,007\n");
+    assert!(ok && out.contains("\"c\": \"007\""), "{out}");
+    let (ok, out) = stdin_output(&["--to", "xml", "--path", "a"], "<r><a>1</a></r>");
+    assert!(ok && out == "<a>1</a>\n", "{out}");
+}
+
+#[test]
+fn csv_is_read_like_any_other_document() {
+    let (ok, out) = stdin_output(&["--format", "csv", "--paths"], "n,c\n1,x\n");
+    assert!(ok && out.contains("rows.0.c"), "{out}");
+    let (ok, _) = stdin_output(&["--format", "csv", "--stats"], "a\n\"open");
+    assert!(!ok);
+}

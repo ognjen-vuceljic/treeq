@@ -130,6 +130,8 @@ pub(super) struct AppState<'a> {
     pub(super) use_color: bool,
     pub(super) status_message: Option<String>,
     pub(super) help_visible: bool,
+    /// First legend row shown; `render` clamps it to the content.
+    pub(super) help_scroll: Cell<usize>,
     /// False for XML. Gates the `Y` (yank as jq path) binding.
     pub(super) is_json: bool,
     /// `Cell` so `render()` can update it without needing `&mut AppState`.
@@ -423,6 +425,7 @@ mod tests {
             use_color: false,
             status_message: None,
             help_visible: false,
+            help_scroll: Default::default(),
             is_json: true,
             scroll_offset: std::cell::Cell::new(0),
             viewport_height: std::cell::Cell::new(0),

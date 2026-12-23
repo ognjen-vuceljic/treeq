@@ -236,7 +236,7 @@ fn search_highlight_ranges(line: &Line, search: &str) -> (Vec<usize>, Vec<usize>
 pub(super) fn render(frame: &mut Frame, state: &AppState) {
     let area = frame.area();
     if state.help_visible {
-        render_help(frame, area, state.use_color);
+        render_help(frame, area, state.use_color, &state.help_scroll);
         return;
     }
     render_tree(frame, area, state);
@@ -928,7 +928,7 @@ fn help_entry_spans(key: &str, desc: &str, use_color: bool) -> Vec<Span<'static>
     ]
 }
 
-fn render_help(frame: &mut Frame, area: Rect, use_color: bool) {
+fn render_help(frame: &mut Frame, area: Rect, use_color: bool, scroll: &std::cell::Cell<usize>) {
     let title_style = if use_color {
         Style::default()
             .fg(ratatui_color(TqColor::Str))
@@ -959,11 +959,22 @@ fn render_help(frame: &mut Frame, area: Rect, use_color: bool) {
         "press ? or Esc to close",
         footer_style,
     )));
-    let paragraph = Paragraph::new(lines).block(
-        rounded_block(false, use_color)
-            .title("Help")
-            .border_style(border_style),
-    );
+    let hidden = lines
+        .len()
+        .saturating_sub(area.height.saturating_sub(2) as usize);
+    scroll.set(scroll.get().min(hidden));
+    let title = if hidden > 0 {
+        "Help (↑/↓ scroll)"
+    } else {
+        "Help"
+    };
+    let paragraph = Paragraph::new(lines)
+        .scroll((scroll.get() as u16, 0))
+        .block(
+            rounded_block(false, use_color)
+                .title(title)
+                .border_style(border_style),
+        );
     frame.render_widget(paragraph, area);
 }
 
@@ -1023,6 +1034,7 @@ mod tests {
             use_color: false,
             status_message: None,
             help_visible: false,
+            help_scroll: Default::default(),
             is_json: true,
             scroll_offset: std::cell::Cell::new(0),
             viewport_height: std::cell::Cell::new(0),

@@ -120,7 +120,8 @@ lines, precise search-match highlighting, and a truecolor palette:
 
 ## Features
 
-- **JSON and XML**, auto-detected, plus YAML, TOML (`.toml`, or sniffed), JSONC (comments and trailing commas, `.jsonc` or sniffed) and NDJSON.
+- **JSON and XML**, auto-detected, plus YAML, TOML (`.toml`, or sniffed), JSONC (comments and trailing commas, `.jsonc` or sniffed), NDJSON and CSV/TSV (`.csv`/`.tsv` or `--format csv`; opens as a table, document is `{"rows": [...]}`).
+- **Convert** with `--to json` or `--to xml` (also with `--path`): XML attributes are `@name`, text `#text`, repeated elements arrays. Comments and mixed-text order are not carried; XML values stay strings.
 
 - **Search** — incremental fuzzy search (`/`, e.g. "nme" finds "name") for
   quick jumps, plus an fzf-style popup (`F`) listing *every* match across
@@ -187,8 +188,8 @@ lines, precise search-match highlighting, and a truecolor palette:
 | `r` | Reload the file from disk, keeping folds, tags and cursor (file input only; errors keep the old view) |
 | `:` | Jump to a typed path (`user.tags.0`, `book.@id`); `Enter` jumps, `Esc` cancels |
 | `[` / `]` | Jump history: back / forward through where search, `:`, `F`, `gg`/`G` and `g<n>` jumps came from (`Ctrl+o` is also back; `Ctrl+i` can't be told apart from `Tab` in a terminal) |
-| `t` | Table view of the array under the cursor (every element must be an object): one row per element, columns in order of first appearance, values coloured by type, nested values as compact JSON, missing keys blank. A cell cursor moves with `h`/`j`/`k`/`l` or the arrows (`0`/`$`: first/last column, `g`/`G`/`PgUp`/`PgDn`: rows) and the columns scroll sideways to follow it; the selected column widens (up to 60 characters) to show more of its value; the pane below shows the selected cell's full value (nothing is cut off there). `s` sorts the rows by the selected column (ascending, descending, off; numbers numerically, jq type order, missing values last, ties keep their order; the index column keeps the original row numbers) and `S` orders the columns by name (ascending, descending, off); `y` copies the cell; `Esc` or `t` closes; JSON-style input only |
-| `w` | Write the node under the cursor to a file: prompts for a name (default `<node>.json`/`.xml`), Enter writes, an existing file needs a second Enter. Pretty JSON for JSON/YAML/TOML/NDJSON/JSONC input, the element's XML for XML; no size cap |
+| `t` | Table view of the array under the cursor (every element must be an object): one row per element, columns in order of first appearance, values coloured by type, nested values as compact JSON, missing keys blank. A cell cursor moves with `h`/`j`/`k`/`l` or the arrows (`0`/`$`: first/last column, `g`/`G`/`PgUp`/`PgDn`: rows) and the columns scroll sideways to follow it; the selected column widens (up to 60 characters) to show more of its value; the pane below shows the selected cell's full value (nothing is cut off there). `s` sorts the rows by the selected column (ascending, descending, off; numbers numerically, jq type order, missing values last, ties keep their order; the index column keeps the original row numbers) and `S` orders the columns by name (ascending, descending, off); `y` copies the cell; `Esc` or `t` closes; for XML, the rows are the most repeated child elements of the node (attributes as `@name`, numbers sorted as numbers); CSV opens here directly |
+| `w` | Write the node under the cursor to a file: prompts for a name (default `<node>.json`/`.xml`), Enter writes, an existing file needs a second Enter. Pretty JSON for JSON/YAML/TOML/NDJSON/JSONC/CSV input, the element's XML for XML; a name ending `.xml` or `.json` converts to that format; no size cap |
 | `Y` | Yank current node as a jq filter, e.g. `.user.tags[0]` (JSON/YAML only) |
 | `?` | Toggle the in-app keybinding help overlay |
 | `q` / `Esc` | Quit |
