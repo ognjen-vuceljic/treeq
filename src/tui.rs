@@ -2021,4 +2021,20 @@ mod tests {
         assert_eq!(before, after);
         assert_eq!(after[1], ["a", "[1]"]);
     }
+
+    #[test]
+    fn an_element_with_only_attributes_can_be_folded() {
+        let (mut state, _) = xml_export_fixture(r#"<r><a k="1">t</a></r>"#);
+        assert!(drawn(&state, 40, 8).contains("▾ a: t"));
+        press_on(&mut state, &["a"], &[KeyCode::Char(' ')]);
+        assert!(drawn(&state, 40, 8).contains("▸ a: t"));
+        assert_eq!(state.lines.len(), 1);
+    }
+
+    #[test]
+    fn s_ignores_letter_case() {
+        let mut state = table_state(r#"{"b":1,"C":2,"a":3}"#);
+        press_on(&mut state, &["b"], &[KeyCode::Char('s')]);
+        assert_eq!(keys_in_order(&state), ["a", "b", "C"]);
+    }
 }

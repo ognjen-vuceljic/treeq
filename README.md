@@ -120,9 +120,8 @@ lines, precise search-match highlighting, and a truecolor palette:
 
 ## Features
 
-- **JSON and XML**, auto-detected, plus YAML, TOML (`.toml`, or sniffed) and NDJSON.
+- **JSON and XML**, auto-detected, plus YAML, TOML (`.toml`, or sniffed), JSONC (comments and trailing commas, `.jsonc` or sniffed) and NDJSON.
 
-- **JSON and XML**, auto-detected, plus YAML, JSONC (comments and trailing commas, `.jsonc` or sniffed) and NDJSON.
 - **Search** — incremental fuzzy search (`/`, e.g. "nme" finds "name") for
   quick jumps, plus an fzf-style popup (`F`) listing *every* match across
   the whole document — including collapsed subtrees and truncated arrays —
@@ -182,7 +181,7 @@ lines, precise search-match highlighting, and a truecolor palette:
 | `1-8` | Tag/untag current node with a highlight color |
 | `x` | Clear every active tag at once |
 | `y` | Yank current node's dotted path to clipboard (OSC 52) |
-| `v` | Yank the node's value (compact JSON, or the element's XML; max 100 KB) |
+| `v` | Yank the node's value (compact JSON, or the element's XML, indented, with inline spacing, comments and CDATA kept; max 100 KB) |
 | `&` | Filter: show only lines matching the query (and their ancestors); `Enter` keeps it, `Esc` clears |
 | mouse | Wheel scrolls, click selects, click the selected row to toggle (`--no-mouse` disables) |
 | `r` | Reload the file from disk, keeping folds, tags and cursor (file input only; errors keep the old view) |

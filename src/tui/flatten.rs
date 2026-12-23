@@ -5,6 +5,11 @@ use crate::json_tree::{JsonNode, JsonScalar, escape_display_str};
 use crate::xml_tree::{TEXT_NODE_NAME, XmlNode, child_segments};
 use std::collections::HashSet;
 
+/// Case-insensitive order, capitals first among equals.
+fn folded(s: &str) -> (String, String) {
+    (s.to_lowercase(), s.to_string())
+}
+
 fn plural_suffix(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -93,7 +98,7 @@ pub(super) fn flatten_json_in(
         JsonNode::Scalar(_) => return,
     };
     if order.keys && !is_array {
-        entries.sort_by(|a, b| a.0.cmp(&b.0)); // stable; arrays keep their order
+        entries.sort_by_cached_key(|e| folded(&e.0)); // stable; arrays keep their order
     }
     if let Some(sort) = order.nodes.get(path) {
         sort_json(&mut entries, sort);
@@ -171,7 +176,7 @@ pub(super) fn flatten_json_in(
 fn xml_attributes(node: &XmlNode, sorted: bool) -> Vec<&(String, String)> {
     let mut attributes: Vec<_> = node.attributes.iter().collect();
     if sorted {
-        attributes.sort_by(|a, b| a.0.cmp(&b.0));
+        attributes.sort_by_cached_key(|a| folded(&a.0));
     }
     attributes
 }
@@ -182,7 +187,7 @@ fn xml_attributes(node: &XmlNode, sorted: bool) -> Vec<&(String, String)> {
 fn xml_children(node: &XmlNode, sorted: bool) -> Vec<(&XmlNode, String)> {
     let mut children: Vec<_> = node.children.iter().zip(child_segments(node)).collect();
     if sorted && !node.children.iter().any(|c| c.name == TEXT_NODE_NAME) {
-        children.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+        children.sort_by_cached_key(|c| folded(&c.0.name));
     }
     children
 }
@@ -241,7 +246,7 @@ pub(super) fn flatten_xml_in(
     for (child, segment) in children {
         let mut child_path = path.to_vec();
         child_path.push(segment.clone());
-        let has_children = !child.children.is_empty();
+        let has_children = !child.children.is_empty() || !child.attributes.is_empty();
         let value = child
             .text
             .as_deref()
@@ -257,12 +262,12 @@ pub(super) fn flatten_xml_in(
             has_children,
             is_array_summary: false,
             count_label: marked(
-                has_children.then(|| format!("({})", child.children.len())),
+                (!child.children.is_empty()).then(|| format!("({})", child.children.len())),
                 order.nodes.get(&child_path),
             ),
             type_label: xml_type_label(child),
         });
-        if (has_children || !child.attributes.is_empty()) && !collapsed.contains(&child_path) {
+        if has_children && !collapsed.contains(&child_path) {
             flatten_xml_in(child, &child_path, depth + 1, collapsed, order, out);
         }
     }
@@ -299,7 +304,7 @@ pub(super) fn collect_container_paths_xml(
     out: &mut HashSet<Vec<String>>,
 ) {
     for (child, segment) in node.children.iter().zip(child_segments(node)) {
-        if child.children.is_empty() {
+        if child.children.is_empty() && child.attributes.is_empty() {
             continue;
         }
         let mut child_path = path.to_vec();

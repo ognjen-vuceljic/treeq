@@ -7,6 +7,10 @@ pub struct XmlNode {
     /// Namespaces declared on this element itself, `(prefix, uri)`; the
     /// default namespace has an empty prefix.
     pub xmlns: Vec<(String, String)>,
+    /// The element's inner XML exactly as written, kept only where
+    /// re-serializing from the fields above would change it (inline spacing,
+    /// comments, CDATA, `xml:space="preserve"`). Export writes it verbatim.
+    pub raw: Option<String>,
 }
 
 /// Matches serde_json's default recursion limit. Also empirically verified
@@ -176,7 +180,25 @@ impl XmlNode {
             text,
             children,
             xmlns: Self::declared(el),
-        })
+            raw: None,
+        }
+        .with_raw(el, mixed))
+    }
+
+    fn with_raw(mut self, el: roxmltree::Node, mixed: bool) -> Self {
+        let preserve = self
+            .attributes
+            .iter()
+            .any(|(k, v)| k == "xml:space" && v == "preserve");
+        let has_elements = el.children().any(|n| n.is_element());
+        if !(preserve || mixed || !has_elements) {
+            return self;
+        }
+        let plain = escape_xml(self.text.as_deref().unwrap_or(""));
+        self.raw = inner_xml(el)
+            .filter(|inner| preserve || mixed || *inner != plain)
+            .map(str::to_string);
+        self
     }
 
     /// What `el` adds to (or changes in) its parent's namespace scope.
@@ -229,26 +251,36 @@ impl XmlNode {
     }
 
     /// In mixed content each non-blank text run becomes a `#text` child in
-    /// document order (`#` can't start an XML name, so no collision).
+    /// document order (`#` can't start an XML name, so no collision). Text
+    /// split only by a comment or processing instruction is one run.
     fn children_of(el: roxmltree::Node, depth: usize, mixed: bool) -> Result<Vec<XmlNode>, String> {
-        el.children()
-            .filter_map(|n| match (n.is_element(), mixed) {
-                (true, _) => Some(Self::from_element(n, depth + 1)),
-                (false, true) => Self::text_run(n).map(Ok),
-                (false, false) => None,
-            })
-            .collect()
+        let mut out = Vec::new();
+        let mut run = String::new();
+        for n in el.children() {
+            if n.is_element() {
+                Self::flush_run(&mut run, &mut out);
+                out.push(Self::from_element(n, depth + 1)?);
+            } else if let Some(text) = n.text().filter(|_| mixed && n.is_text()) {
+                run.push_str(text);
+            }
+        }
+        Self::flush_run(&mut run, &mut out);
+        Ok(out)
     }
 
-    fn text_run(n: roxmltree::Node) -> Option<XmlNode> {
-        let text = n.text().filter(|_| n.is_text())?.trim();
-        (!text.is_empty()).then(|| XmlNode {
-            name: TEXT_NODE_NAME.to_string(),
-            attributes: Vec::new(),
-            text: Some(text.to_string()),
-            children: Vec::new(),
-            xmlns: Vec::new(),
-        })
+    fn flush_run(run: &mut String, out: &mut Vec<XmlNode>) {
+        let text = run.trim();
+        if !text.is_empty() {
+            out.push(XmlNode {
+                name: TEXT_NODE_NAME.to_string(),
+                attributes: Vec::new(),
+                text: Some(text.to_string()),
+                children: Vec::new(),
+                xmlns: Vec::new(),
+                raw: None,
+            });
+        }
+        run.clear();
     }
 }
 
@@ -311,12 +343,19 @@ pub fn merge_xmlns(scope: &mut Vec<(String, String)>, inner: &[(String, String)]
 }
 
 /// `to_xml_string` with `xmlns` declared on the top element, so a subtree cut
-/// out of a document still parses.
+/// out of a document still parses. Elements are indented, except where
+/// whitespace means something (then the source is written as it was).
 pub fn to_xml_string_in_scope(node: &XmlNode, xmlns: &[(String, String)]) -> String {
     if node.name == TEXT_NODE_NAME {
         return escape_xml(node.text.as_deref().unwrap_or(""));
     }
-    let mut out = format!("<{}", node.name);
+    let mut out = String::new();
+    write_element(node, xmlns, 0, &mut out);
+    out
+}
+
+fn write_element(node: &XmlNode, xmlns: &[(String, String)], depth: usize, out: &mut String) {
+    out.push_str(&format!("<{}", node.name));
     for (prefix, uri) in xmlns {
         let colon = if prefix.is_empty() { "" } else { ":" };
         out.push_str(&format!(" xmlns{colon}{prefix}=\"{}\"", escape_xml(uri)));
@@ -324,23 +363,35 @@ pub fn to_xml_string_in_scope(node: &XmlNode, xmlns: &[(String, String)]) -> Str
     for (k, v) in &node.attributes {
         out.push_str(&format!(" {k}=\"{}\"", escape_xml(v)));
     }
-    if node.text.is_none() && node.children.is_empty() {
+    if node.raw.is_none() && node.text.is_none() && node.children.is_empty() {
         out.push_str("/>");
-        return out;
+        return;
     }
     out.push('>');
-    push_content(node, &mut out);
+    write_content(node, depth, out);
     out.push_str(&format!("</{}>", node.name));
-    out
 }
 
-fn push_content(node: &XmlNode, out: &mut String) {
-    if let Some(t) = &node.text {
+fn write_content(node: &XmlNode, depth: usize, out: &mut String) {
+    if let Some(raw) = &node.raw {
+        out.push_str(raw);
+    } else if let Some(t) = &node.text {
         out.push_str(&escape_xml(t));
+    } else {
+        for c in &node.children {
+            out.push_str(&format!("\n{}", "  ".repeat(depth + 1)));
+            write_element(c, &c.xmlns, depth + 1, out);
+        }
+        out.push_str(&format!("\n{}", "  ".repeat(depth)));
     }
-    for c in &node.children {
-        out.push_str(&to_xml_string_in_scope(c, &c.xmlns));
-    }
+}
+
+/// The source between `el`'s start and end tags.
+fn inner_xml<'a>(el: roxmltree::Node<'a, '_>) -> Option<&'a str> {
+    let source = &el.document().input_text()[el.range()];
+    let start = find_tag_end(source.as_bytes(), 0)? + 1;
+    let end = source.rfind("</")?;
+    (start < end).then(|| &source[start..end])
 }
 
 fn escape_xml(s: &str) -> String {
@@ -373,6 +424,7 @@ pub fn find_xml_path_or_attr<'a>(
             text: Some(v.clone()),
             children: vec![],
             xmlns: vec![],
+            raw: None,
         })),
         None => Err(crate::json_tree::PathError {
             segment: format!("@{attr}"),
@@ -431,7 +483,9 @@ mod tests {
                 attributes: vec![("id".to_string(), "1".to_string())],
                 text: None,
                 xmlns: vec![],
+                raw: None,
                 children: vec![XmlNode {
+                    raw: None,
                     xmlns: vec![],
                     name: "name".to_string(),
                     attributes: vec![],
@@ -729,5 +783,37 @@ mod tests {
         assert!(!out.contains("#text"), "{out}");
         roxmltree::Document::parse(&out).unwrap();
         assert_eq!(to_xml_string(&root.children[2]), "&amp; bye");
+    }
+
+    #[test]
+    fn export_keeps_inline_spacing_comments_and_cdata() {
+        for xml in [
+            "<p>Deliver <b>now</b>, ring <i>twice</i> please.</p>",
+            "<p><b>a</b> <i>b</i> c</p>",
+            "<s><![CDATA[a < b && c]]></s>",
+            "<a>  padded  </a>",
+            "<a><!-- why --></a>",
+            "<a xml:space=\"preserve\"> <b/> </a>",
+        ] {
+            assert_eq!(to_xml_string(&parse(xml)), xml);
+        }
+    }
+
+    #[test]
+    fn export_indents_element_only_content() {
+        let out = to_xml_string(&parse("<a><b><c>1</c></b><d/></a>"));
+        assert_eq!(out, "<a>\n  <b>\n    <c>1</c>\n  </b>\n  <d/>\n</a>");
+        assert_eq!(parse(&out), parse("<a><b><c>1</c></b><d/></a>"));
+    }
+
+    #[test]
+    fn a_comment_does_not_split_a_text_run() {
+        let root = parse("<p><b/>one <!-- x --> two</p>");
+        let texts: Vec<_> = root
+            .children
+            .iter()
+            .filter_map(|c| c.text.clone())
+            .collect();
+        assert_eq!(texts, ["one  two"]);
     }
 }
