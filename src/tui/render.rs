@@ -1110,7 +1110,7 @@ mod tests {
         let doc = roxmltree::Document::parse("<r><book><t>1</t><t>2</t></book><x/></r>").unwrap();
         let node = crate::xml_tree::XmlNode::from_document(&doc).unwrap();
         let mut lines = Vec::new();
-        super::super::flatten::flatten_xml(&node, &[], 0, &HashSet::new(), &mut lines);
+        super::super::flatten::flatten_xml(&node, &[], 0, &HashSet::new(), false, &mut lines);
         let mut state = state_with(lines, 0);
         state.is_json = false;
         let text = screen_text(&draw(&state, 50, 12));

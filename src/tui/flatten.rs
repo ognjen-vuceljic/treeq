@@ -1,7 +1,7 @@
 use super::state::Line;
 use crate::color::Color as TqColor;
 use crate::json_tree::{JsonNode, JsonScalar, escape_display_str};
-use crate::xml_tree::{XmlNode, child_segments};
+use crate::xml_tree::{TEXT_NODE_NAME, XmlNode, child_segments};
 use std::collections::HashSet;
 
 fn plural_suffix(n: usize) -> &'static str {
@@ -140,14 +140,34 @@ pub(super) fn flatten_json(
     }
 }
 
+fn xml_attributes(node: &XmlNode, sorted: bool) -> Vec<&(String, String)> {
+    let mut attributes: Vec<_> = node.attributes.iter().collect();
+    if sorted {
+        attributes.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    attributes
+}
+
+/// Children with their path segments, ordered by name when `sorted`. The
+/// sort is stable and segments are taken first, so `item[1]` stays `item[1]`.
+/// Mixed content keeps document order: moving its text would change it.
+fn xml_children(node: &XmlNode, sorted: bool) -> Vec<(&XmlNode, String)> {
+    let mut children: Vec<_> = node.children.iter().zip(child_segments(node)).collect();
+    if sorted && !node.children.iter().any(|c| c.name == TEXT_NODE_NAME) {
+        children.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    }
+    children
+}
+
 pub(super) fn flatten_xml(
     node: &XmlNode,
     path: &[String],
     depth: usize,
     collapsed: &HashSet<Vec<String>>,
+    sorted: bool,
     out: &mut Vec<Line>,
 ) {
-    for (name, value) in &node.attributes {
+    for (name, value) in xml_attributes(node, sorted) {
         let segment = format!("@{name}");
         let mut attr_path = path.to_vec();
         attr_path.push(segment.clone());
@@ -163,7 +183,7 @@ pub(super) fn flatten_xml(
             type_label: format!("attribute ({len} char{})", plural_suffix(len)),
         });
     }
-    for (child, segment) in node.children.iter().zip(child_segments(node)) {
+    for (child, segment) in xml_children(node, sorted) {
         let mut child_path = path.to_vec();
         child_path.push(segment.clone());
         let has_children = !child.children.is_empty();
@@ -185,7 +205,7 @@ pub(super) fn flatten_xml(
             type_label: xml_type_label(child),
         });
         if (has_children || !child.attributes.is_empty()) && !collapsed.contains(&child_path) {
-            flatten_xml(child, &child_path, depth + 1, collapsed, out);
+            flatten_xml(child, &child_path, depth + 1, collapsed, sorted, out);
         }
     }
 }
@@ -481,7 +501,7 @@ mod tests {
         let doc = roxmltree::Document::parse(xml).unwrap();
         let node = XmlNode::from_document(&doc).unwrap();
         let mut out = Vec::new();
-        flatten_xml(&node, &[], 0, &HashSet::new(), &mut out);
+        flatten_xml(&node, &[], 0, &HashSet::new(), false, &mut out);
 
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].key, "user");
@@ -498,7 +518,7 @@ mod tests {
         let mut node = XmlNode::from_document(&doc).unwrap();
         node.children[0].name = "before\u{1b}after".to_string();
         let mut out = Vec::new();
-        flatten_xml(&node, &[], 0, &HashSet::new(), &mut out);
+        flatten_xml(&node, &[], 0, &HashSet::new(), false, &mut out);
 
         assert_eq!(out[0].key, "before\\u001bafter");
         assert_eq!(out[0].path, path(&["before\u{1b}after"]));
@@ -511,7 +531,7 @@ mod tests {
         let doc = roxmltree::Document::parse(xml).unwrap();
         let node = XmlNode::from_document(&doc).unwrap();
         let mut out = Vec::new();
-        flatten_xml(&node, &[], 0, &HashSet::new(), &mut out);
+        flatten_xml(&node, &[], 0, &HashSet::new(), false, &mut out);
 
         let keys: Vec<&str> = out.iter().map(|l| l.key.as_str()).collect();
         assert_eq!(keys, ["user", "@id", "@role", "name"]);
@@ -528,7 +548,7 @@ mod tests {
         let doc = roxmltree::Document::parse(xml).unwrap();
         let node = XmlNode::from_document(&doc).unwrap();
         let mut out = Vec::new();
-        flatten_xml(&node, &[], 0, &HashSet::new(), &mut out);
+        flatten_xml(&node, &[], 0, &HashSet::new(), false, &mut out);
         assert_eq!(out.len(), 2);
         assert_eq!(out[1].key, "@id");
     }
@@ -554,7 +574,7 @@ mod tests {
         let mut collapsed = HashSet::new();
         collapsed.insert(path(&["user"]));
         let mut out = Vec::new();
-        flatten_xml(&node, &[], 0, &collapsed, &mut out);
+        flatten_xml(&node, &[], 0, &collapsed, false, &mut out);
 
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].key, "user");

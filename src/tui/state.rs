@@ -297,7 +297,7 @@ pub(super) fn rebuild_json_lines(state: &mut AppState, node: &JsonNode) {
 
 pub(super) fn rebuild_xml_lines(state: &mut AppState, node: &XmlNode) {
     let mut lines = Vec::new();
-    flatten_xml(node, &[], 0, &state.collapsed, &mut lines);
+    flatten_xml(node, &[], 0, &state.collapsed, state.sort_keys, &mut lines);
     state.lines = lines;
     apply_filter(state);
     apply_pending_cursor_path(state);

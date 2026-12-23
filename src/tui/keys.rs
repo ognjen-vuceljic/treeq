@@ -578,13 +578,9 @@ pub(super) fn real_path(line: &super::state::Line) -> &[String] {
     }
 }
 
-/// View-only: the tree is untouched, `rebuild_json_lines` just orders object
-/// keys differently. The cursor follows its node via `pending_cursor_path`.
+/// View-only: the tree is untouched, the line rebuild just orders object keys
+/// (XML: attributes and elements by name) differently. The cursor follows its node via `pending_cursor_path`.
 fn toggle_sort_keys(state: &mut AppState) {
-    if !state.is_json {
-        state.status_message = Some("sort keys: not available for XML".to_string());
-        return;
-    }
     state.sort_keys = !state.sort_keys;
     state.pending_cursor_path = state.lines.get(state.cursor).map(|l| l.path.clone());
     state.status_message = Some(if state.sort_keys {
@@ -1179,7 +1175,7 @@ mod tests {
         let doc = roxmltree::Document::parse(xml).unwrap();
         let node = crate::xml_tree::XmlNode::from_document(&doc).unwrap();
         let mut lines = Vec::new();
-        flatten_xml(&node, &[], 0, &HashSet::new(), &mut lines);
+        flatten_xml(&node, &[], 0, &HashSet::new(), false, &mut lines);
         let mut all_container_paths = HashSet::new();
         collect_container_paths_xml(&node, &[], &mut all_container_paths);
         let mut all_paths = Vec::new();
