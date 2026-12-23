@@ -1004,7 +1004,18 @@ pub(super) fn handle_key(state: &mut AppState, key: KeyCode) -> bool {
     if state.help_visible {
         match key {
             KeyCode::Char('q') => return true,
-            KeyCode::Char('?') | KeyCode::Esc => state.help_visible = false,
+            KeyCode::Char('?') | KeyCode::Esc => {
+                state.help_visible = false;
+                state.help_scroll.set(0);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                state.help_scroll.set(state.help_scroll.get() + 1);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                state
+                    .help_scroll
+                    .set(state.help_scroll.get().saturating_sub(1));
+            }
             _ => {}
         }
         return false;
@@ -1401,6 +1412,7 @@ mod tests {
             use_color: false,
             status_message: None,
             help_visible: false,
+            help_scroll: Default::default(),
             is_json: true,
             scroll_offset: std::cell::Cell::new(0),
             viewport_height: std::cell::Cell::new(0),
@@ -1880,6 +1892,7 @@ mod tests {
             use_color: false,
             status_message: None,
             help_visible: false,
+            help_scroll: Default::default(),
             is_json: true,
             scroll_offset: std::cell::Cell::new(0),
             viewport_height: std::cell::Cell::new(0),
@@ -1952,6 +1965,7 @@ mod tests {
             use_color: false,
             status_message: None,
             help_visible: false,
+            help_scroll: Default::default(),
             is_json: true,
             scroll_offset: std::cell::Cell::new(0),
             viewport_height: std::cell::Cell::new(0),
@@ -2771,6 +2785,7 @@ mod tests {
             use_color: false,
             status_message: None,
             help_visible: false,
+            help_scroll: Default::default(),
             is_json: true,
             scroll_offset: std::cell::Cell::new(0),
             viewport_height: std::cell::Cell::new(0),
@@ -2881,6 +2896,7 @@ mod tests {
             use_color: false,
             status_message: None,
             help_visible: false,
+            help_scroll: Default::default(),
             is_json: true,
             scroll_offset: std::cell::Cell::new(0),
             viewport_height: std::cell::Cell::new(0),
@@ -3191,6 +3207,7 @@ mod tests {
             use_color: false,
             status_message: None,
             help_visible: false,
+            help_scroll: Default::default(),
             is_json: true,
             scroll_offset: std::cell::Cell::new(0),
             viewport_height: std::cell::Cell::new(0),

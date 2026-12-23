@@ -68,6 +68,8 @@ pub struct TuiOpts {
     pub notice: Option<String>,
     /// `--watch`: reload when this file's modification time changes.
     pub watch: Option<std::path::PathBuf>,
+    /// CSV: start in the table view.
+    pub table_first: bool,
 }
 
 fn save_ui(state: &AppState) -> SavedUi {
@@ -414,6 +416,7 @@ fn initial_state<'a>(
         use_color,
         status_message: None,
         help_visible: false,
+        help_scroll: Default::default(),
         is_json,
         scroll_offset: std::cell::Cell::new(0),
         viewport_height: std::cell::Cell::new(0),
@@ -480,6 +483,9 @@ pub fn run_json_tui(node: &JsonNode, opts: TuiOpts) -> io::Result<TuiExit> {
         finish_restore(&mut state, saved);
     }
     state.status_message = state.status_message.or(opts.notice);
+    if opts.table_first {
+        table::open(&mut state);
+    }
     let rebuild = |s: &mut AppState| rebuild_json_lines(s, node);
     if let Some(p) = &opts.start_path {
         state::ensure_all_paths(&mut state);
@@ -1326,13 +1332,27 @@ mod tests {
     }
 
     #[test]
-    fn t_is_unavailable_for_xml() {
-        let (mut state, _n) = xml_export_fixture("<r><a/><a/></r>");
-        handle_key(&mut state, KeyCode::Char('t'));
+    fn t_tables_an_xml_elements_children_and_sorts_numbers_as_numbers() {
+        let (mut state, _) = xml_export_fixture(ITEMS_XML);
+        press_on(&mut state, &["items"], &[KeyCode::Char('t')]);
+        let text = drawn(&state, 100, 24);
+        assert!(text.contains("@price") && text.contains("title"), "{text}");
+        handle_key(&mut state, KeyCode::Char('s'));
+        assert_eq!(
+            shown_order(&state),
+            [1, 0, 2],
+            "9.99 before 120, missing last"
+        );
+        handle_key(&mut state, KeyCode::Esc);
+        press_on(
+            &mut state,
+            &["items", "item[0]", "title"],
+            &[KeyCode::Char('t')],
+        );
         assert!(state.table.is_none());
         assert_eq!(
             state.status_message.as_deref(),
-            Some("table: not available for XML")
+            Some("table: needs an element with child elements")
         );
     }
 
@@ -2036,5 +2056,52 @@ mod tests {
         let mut state = table_state(r#"{"b":1,"C":2,"a":3}"#);
         press_on(&mut state, &["b"], &[KeyCode::Char('s')]);
         assert_eq!(keys_in_order(&state), ["a", "b", "C"]);
+    }
+
+    #[test]
+    fn the_export_extension_converts_between_xml_and_json() {
+        let written = |mut state: AppState, path: &[&str], ext: &str| {
+            let file = tmp_file(&format!("conv.{ext}"));
+            press_on(&mut state, path, &[KeyCode::Char('w')]);
+            for _ in 0..60 {
+                handle_key(&mut state, KeyCode::Backspace);
+            }
+            for c in file.to_str().unwrap().chars() {
+                handle_key(&mut state, KeyCode::Char(c));
+            }
+            handle_key(&mut state, KeyCode::Enter);
+            let out = std::fs::read_to_string(&file).unwrap();
+            std::fs::remove_file(file).ok();
+            out
+        };
+        let (state, _) = xml_export_fixture(r#"<r><a k="1"><b>x</b></a></r>"#);
+        let json = written(state, &["a"], "json");
+        assert!(json.contains("\"@k\": \"1\""), "{json}");
+        let state = table_state(r#"{"a":{"b":[1,2]}}"#);
+        assert_eq!(
+            written(state, &["a"], "xml"),
+            "<root>\n  <b>1</b>\n  <b>2</b>\n</root>\n"
+        );
+    }
+
+    #[test]
+    fn the_help_overlay_scrolls_when_it_does_not_fit() {
+        let mut state = table_state("{}");
+        handle_key(&mut state, KeyCode::Char('?'));
+        let first = drawn(&state, 60, 12);
+        assert!(
+            first.contains("Keybindings") && first.contains("scroll"),
+            "{first}"
+        );
+        for _ in 0..100 {
+            handle_key(&mut state, KeyCode::Char('j'));
+        }
+        let last = drawn(&state, 60, 12);
+        assert!(
+            last.contains("quit") && !last.contains("Keybindings"),
+            "{last}"
+        );
+        handle_key(&mut state, KeyCode::Esc);
+        assert_eq!(state.help_scroll.get(), 0);
     }
 }

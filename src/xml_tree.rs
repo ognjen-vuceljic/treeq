@@ -329,7 +329,6 @@ fn split_sibling_index(segment: &str) -> (&str, Option<usize>) {
 /// behavior for every existing script); `name[k]` picks the k-th.
 /// Serializes an element back to XML text (names, namespaces, attributes,
 /// text, children).
-#[cfg(test)]
 pub fn to_xml_string(node: &XmlNode) -> String {
     to_xml_string_in_scope(node, &node.xmlns)
 }
@@ -377,6 +376,10 @@ fn write_content(node: &XmlNode, depth: usize, out: &mut String) {
         out.push_str(raw);
     } else if let Some(t) = &node.text {
         out.push_str(&escape_xml(t));
+    } else if node.children.iter().any(|c| c.name == TEXT_NODE_NAME) {
+        for c in &node.children {
+            out.push_str(&to_xml_string_in_scope(c, &c.xmlns));
+        }
     } else {
         for c in &node.children {
             out.push_str(&format!("\n{}", "  ".repeat(depth + 1)));

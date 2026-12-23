@@ -5,6 +5,8 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 mod clipboard;
 mod color;
+mod convert;
+mod csv;
 mod detect;
 mod diff;
 mod error_context;
@@ -45,6 +47,13 @@ enum FormatArg {
     Yaml,
     Toml,
     Jsonc,
+    Csv,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, PartialEq)]
+enum ToArg {
+    Json,
+    Xml,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy)]
@@ -99,6 +108,9 @@ struct Args {
     json: bool,
     #[arg(long)]
     schema: bool,
+    /// Convert to JSON or XML on stdout (XML attributes are `@name`, text `#text`).
+    #[arg(long, value_enum, conflicts_with_all = ["stats", "paths", "schema", "agent", "top", "diff", "pick", "watch"])]
+    to: Option<ToArg>,
     /// Interactive picker: Enter prints the selected path (a jq filter for
     /// JSON, the dotted path otherwise) to stdout and exits, instead of
     /// leaving the TUI a dead end. Renders over /dev/tty so stdout stays
@@ -463,6 +475,12 @@ fn run_toml(input: String, args: &Args) {
 }
 
 /// `--watch` only applies to a real file: stdin has nothing to re-read.
+fn is_csv(args: &Args) -> bool {
+    let ext = args.file.as_deref().and_then(|f| f.extension());
+    matches!(args.format, Some(FormatArg::Csv))
+        || ext.is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"))
+}
+
 fn watch_path(args: &Args) -> Option<PathBuf> {
     args.file.clone().filter(|_| args.watch)
 }
@@ -474,6 +492,7 @@ fn format_of(arg: FormatArg) -> Format {
         FormatArg::Yaml => Format::Yaml,
         FormatArg::Toml => Format::Toml,
         FormatArg::Jsonc => Format::Jsonc,
+        FormatArg::Csv => Format::Csv,
     }
 }
 
@@ -491,6 +510,7 @@ fn diff_tree(input: &str, file: Option<&std::path::Path>, args: &Args) -> Result
         Format::Ndjson => parse_json_tree(input, Dialect::Ndjson)?,
         Format::Toml => toml_tree::parse_toml_tree(input)?,
         Format::Yaml => parse_yaml_tree(input)?,
+        Format::Csv => csv::parse_csv_tree(input)?,
         Format::Xml => return Err("error: --diff does not support XML".to_string()),
     };
     match &args.path {
@@ -521,6 +541,52 @@ fn run_diff(input: &str, other: &std::path::Path, args: &Args) -> ! {
         print_lines(changes.iter().map(diff::text_line).collect());
     }
     process::exit(i32::from(!changes.is_empty()));
+}
+
+fn run_csv(input: String, args: &Args) {
+    let tree = csv::parse_csv_tree(&input).unwrap_or_else(|e| die(e));
+    let input_len = input.len();
+    drop(input);
+    let reload = || csv::parse_csv_tree(&read_for_reload(args)?);
+    run_json_tree(
+        &tree,
+        input_len,
+        args,
+        args.file.is_some().then_some(&reload),
+    );
+}
+
+fn converted(input: &str, to: ToArg, format: Format, args: &Args) -> Result<String, String> {
+    if matches!(format, Format::Xml) {
+        let root = parse_xml_tree(input)?;
+        let node = match &args.path {
+            Some(p) => {
+                find_xml_path_or_attr(&root, p).map_err(|e| format!("error: {}", e.message()))?
+            }
+            None => std::borrow::Cow::Borrowed(&root),
+        };
+        return Ok(match to {
+            ToArg::Xml => xml_tree::to_xml_string(&node),
+            ToArg::Json => pretty_json(&convert::xml_to_json(&node)),
+        });
+    }
+    let tree = diff_tree(input, args.file.as_deref(), args)?;
+    Ok(match to {
+        ToArg::Json => pretty_json(&tree),
+        ToArg::Xml => xml_tree::to_xml_string(&convert::json_to_xml(&tree)),
+    })
+}
+
+fn pretty_json(node: &JsonNode) -> String {
+    let compact = json_tree::to_compact_json(node);
+    serde_json::from_str::<serde_json::Value>(&compact)
+        .and_then(|v| serde_json::to_string_pretty(&v))
+        .unwrap_or(compact)
+}
+
+fn convert_to(input: &str, to: ToArg, format: Format, args: &Args) {
+    let text = converted(input, to, format, args).unwrap_or_else(|e| die(e));
+    print_text(&format!("{text}\n"));
 }
 
 fn run_json_tree(tree: &JsonNode, input_len: usize, args: &Args, reload: Reload<'_, JsonNode>) {
@@ -581,6 +647,7 @@ fn run_json_tree(tree: &JsonNode, input_len: usize, args: &Args, reload: Reload<
                 saved: saved.take(),
                 notice: duplicate_keys_notice(),
                 watch: watch_path(args),
+                table_first: is_csv(args),
             };
             first = false;
             match tui::run_json_tui(cur, opts) {
@@ -699,6 +766,7 @@ fn run_xml(input: String, args: &Args) {
                 saved: saved.take(),
                 notice: None,
                 watch: watch_path(args),
+                table_first: is_csv(args),
             };
             first = false;
             match tui::run_xml_tui(cur, opts) {
@@ -796,13 +864,7 @@ fn main() {
     }
     let format = args
         .format
-        .map(|f| match f {
-            FormatArg::Json => Format::Json,
-            FormatArg::Xml => Format::Xml,
-            FormatArg::Yaml => Format::Yaml,
-            FormatArg::Toml => Format::Toml,
-            FormatArg::Jsonc => Format::Jsonc,
-        })
+        .map(format_of)
         .or_else(|| detect_format(&input, args.file.as_deref()))
         .unwrap_or_else(|| {
             eprintln!("error: empty input");
@@ -812,7 +874,12 @@ fn main() {
         eprintln!("error: --array-limit is not supported for XML input");
         process::exit(1);
     }
+    if let Some(to) = args.to {
+        convert_to(&input, to, format, &args);
+        return;
+    }
     match format {
+        Format::Csv => run_csv(input, &args),
         Format::Json => run_json(input, &args, Dialect::Json),
         Format::Jsonc => run_json(input, &args, Dialect::Jsonc),
         Format::Xml => run_xml(input, &args),
