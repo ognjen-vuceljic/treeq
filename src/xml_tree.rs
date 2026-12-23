@@ -4,6 +4,9 @@ pub struct XmlNode {
     pub attributes: Vec<(String, String)>,
     pub text: Option<String>,
     pub children: Vec<XmlNode>,
+    /// Namespaces declared on this element itself, `(prefix, uri)`; the
+    /// default namespace has an empty prefix.
+    pub xmlns: Vec<(String, String)>,
 }
 
 /// Matches serde_json's default recursion limit. Also empirically verified
@@ -172,7 +175,27 @@ impl XmlNode {
             attributes,
             text,
             children,
+            xmlns: Self::declared(el),
         })
+    }
+
+    /// What `el` adds to (or changes in) its parent's namespace scope.
+    /// Allocates only for real declarations: most elements have none.
+    fn declared(el: roxmltree::Node) -> Vec<(String, String)> {
+        let parent = el.parent_element();
+        let inherited = || parent.iter().flat_map(|p| p.namespaces());
+        let mut declared: Vec<_> = el
+            .namespaces()
+            .filter(|n| n.name() != Some("xml"))
+            .filter(|n| !inherited().any(|p| p.name() == n.name() && p.uri() == n.uri()))
+            .map(|n| (n.name().unwrap_or("").to_string(), n.uri().to_string()))
+            .collect();
+        let undeclares_default =
+            inherited().any(|p| p.name().is_none()) && !el.namespaces().any(|n| n.name().is_none());
+        if undeclares_default {
+            declared.push((String::new(), String::new()));
+        }
+        declared
     }
 
     /// The text runs of a mixed-content element, joined: what a truncated
@@ -224,6 +247,7 @@ impl XmlNode {
             attributes: Vec::new(),
             text: Some(text.to_string()),
             children: Vec::new(),
+            xmlns: Vec::new(),
         })
     }
 }
@@ -271,31 +295,59 @@ fn split_sibling_index(segment: &str) -> (&str, Option<usize>) {
 
 /// A bare `name` still resolves to the first same-named child (unchanged
 /// behavior for every existing script); `name[k]` picks the k-th.
-/// Serializes an element back to XML text (names, attributes, text, children).
+/// Serializes an element back to XML text (names, namespaces, attributes,
+/// text, children).
+#[cfg(test)]
 pub fn to_xml_string(node: &XmlNode) -> String {
-    fn esc(s: &str) -> String {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
+    to_xml_string_in_scope(node, &node.xmlns)
+}
+
+/// Adds `inner`'s declarations to `scope`, the nearer one winning per prefix.
+pub fn merge_xmlns(scope: &mut Vec<(String, String)>, inner: &[(String, String)]) {
+    for (prefix, uri) in inner {
+        scope.retain(|(p, _)| p != prefix);
+        scope.push((prefix.clone(), uri.clone()));
+    }
+}
+
+/// `to_xml_string` with `xmlns` declared on the top element, so a subtree cut
+/// out of a document still parses.
+pub fn to_xml_string_in_scope(node: &XmlNode, xmlns: &[(String, String)]) -> String {
+    if node.name == TEXT_NODE_NAME {
+        return escape_xml(node.text.as_deref().unwrap_or(""));
     }
     let mut out = format!("<{}", node.name);
+    for (prefix, uri) in xmlns {
+        let colon = if prefix.is_empty() { "" } else { ":" };
+        out.push_str(&format!(" xmlns{colon}{prefix}=\"{}\"", escape_xml(uri)));
+    }
     for (k, v) in &node.attributes {
-        out.push_str(&format!(" {k}=\"{}\"", esc(v)));
+        out.push_str(&format!(" {k}=\"{}\"", escape_xml(v)));
     }
     if node.text.is_none() && node.children.is_empty() {
         out.push_str("/>");
         return out;
     }
     out.push('>');
-    if let Some(t) = &node.text {
-        out.push_str(&esc(t));
-    }
-    for c in &node.children {
-        out.push_str(&to_xml_string(c));
-    }
+    push_content(node, &mut out);
     out.push_str(&format!("</{}>", node.name));
     out
+}
+
+fn push_content(node: &XmlNode, out: &mut String) {
+    if let Some(t) = &node.text {
+        out.push_str(&escape_xml(t));
+    }
+    for c in &node.children {
+        out.push_str(&to_xml_string_in_scope(c, &c.xmlns));
+    }
+}
+
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Like `find_xml_path`, but a final `@name` segment resolves to a synthetic
@@ -320,6 +372,7 @@ pub fn find_xml_path_or_attr<'a>(
             attributes: vec![],
             text: Some(v.clone()),
             children: vec![],
+            xmlns: vec![],
         })),
         None => Err(crate::json_tree::PathError {
             segment: format!("@{attr}"),
@@ -377,7 +430,9 @@ mod tests {
                 name: "person".to_string(),
                 attributes: vec![("id".to_string(), "1".to_string())],
                 text: None,
+                xmlns: vec![],
                 children: vec![XmlNode {
+                    xmlns: vec![],
                     name: "name".to_string(),
                     attributes: vec![],
                     text: Some("Alice".to_string()),
@@ -624,5 +679,55 @@ mod tests {
             &xml,
             MAX_XML_ATTRIBUTES_PER_ELEMENT
         ));
+    }
+
+    /// Every element written from `xml` must parse on its own.
+    fn exported(xml: &str, path: &str) -> String {
+        let root = parse(xml);
+        let mut scope = root.xmlns.clone();
+        let mut segments = Vec::new();
+        for segment in path.split('.').filter(|s| !s.is_empty()) {
+            segments.push(segment);
+            let node = find_xml_path(&root, &segments.join(".")).unwrap();
+            merge_xmlns(&mut scope, &node.xmlns);
+        }
+        let out = to_xml_string_in_scope(find_xml_path(&root, path).unwrap(), &scope);
+        roxmltree::Document::parse(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+        out
+    }
+
+    const NS: &str = r#"<o:a xmlns:o="urn:o" xmlns="urn:d" xmlns:x="urn:x?a=1&amp;b=2"><o:b x:k="v"><c><o:d/></c></o:b></o:a>"#;
+
+    #[test]
+    fn a_cut_out_subtree_declares_the_namespaces_it_inherited() {
+        let out = exported(NS, "o:b.c");
+        assert!(out.contains(r#"xmlns:o="urn:o""#), "{out}");
+        assert!(out.contains(r#"xmlns="urn:d""#), "{out}");
+        assert!(out.contains("urn:x?a=1&amp;b=2"), "{out}");
+    }
+
+    #[test]
+    fn the_whole_document_round_trips_with_each_declaration_once() {
+        let out = to_xml_string(&parse(NS));
+        assert_eq!(out.matches("xmlns").count(), 3, "{out}");
+        assert_eq!(parse(&out), parse(NS));
+    }
+
+    #[test]
+    fn redeclared_and_undeclared_namespaces_survive() {
+        let xml =
+            r#"<a xmlns="urn:1" xmlns:p="urn:p1"><b xmlns="" xmlns:p="urn:p2"><p:c/></b></a>"#;
+        assert_eq!(parse(&to_xml_string(&parse(xml))), parse(xml));
+        let out = exported(xml, "b");
+        assert!(out.contains("urn:p2") && !out.contains("urn:p1"), "{out}");
+    }
+
+    #[test]
+    fn mixed_content_and_its_text_rows_are_written_as_text() {
+        let root = parse("<p>Hi <b>there</b> &amp; bye</p>");
+        let out = to_xml_string(&root);
+        assert!(!out.contains("#text"), "{out}");
+        roxmltree::Document::parse(&out).unwrap();
+        assert_eq!(to_xml_string(&root.children[2]), "&amp; bye");
     }
 }
