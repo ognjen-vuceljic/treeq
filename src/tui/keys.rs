@@ -523,6 +523,7 @@ pub(super) fn json_at<'a>(
 
 pub(super) fn xml_text_at(root: &crate::xml_tree::XmlNode, path: &[String]) -> Option<String> {
     let mut cur = root;
+    let mut scope = root.xmlns.clone();
     for (i, seg) in path.iter().enumerate() {
         if let Some(attr) = seg.strip_prefix('@') {
             let is_last = i + 1 == path.len();
@@ -534,8 +535,9 @@ pub(super) fn xml_text_at(root: &crate::xml_tree::XmlNode, path: &[String]) -> O
         let segs = crate::xml_tree::child_segments(cur);
         let idx = segs.iter().position(|s| s == seg)?;
         cur = &cur.children[idx];
+        crate::xml_tree::merge_xmlns(&mut scope, &cur.xmlns);
     }
-    Some(crate::xml_tree::to_xml_string(cur))
+    Some(crate::xml_tree::to_xml_string_in_scope(cur, &scope))
 }
 
 /// Turns a typed CLI-style path (`user.tags.0`, `book.@id`) into the TUI path
@@ -4001,5 +4003,14 @@ mod tests {
                 .join(" ");
             assert_eq!(got, *expected, "filter {filter}");
         }
+    }
+
+    #[test]
+    fn copying_a_namespaced_xml_element_yields_xml_that_parses() {
+        let xml = r#"<o:a xmlns:o="urn:o"><o:b><o:c>1</o:c></o:b></o:a>"#;
+        let doc = roxmltree::Document::parse(xml).unwrap();
+        let root = crate::xml_tree::XmlNode::from_document(&doc).unwrap();
+        let out = xml_text_at(&root, &["o:b".to_string(), "o:c".to_string()]).unwrap();
+        assert_eq!(out, r#"<o:c xmlns:o="urn:o">1</o:c>"#);
     }
 }
