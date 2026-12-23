@@ -3,7 +3,9 @@ use super::keys::{
     array_path_for_summary_line, fuzzy_match_char_indices, is_array_index_segment,
     line_search_text, popup_match_entries,
 };
-use super::state::{AppState, HELP_LEGEND, Line, depth_tint_color, ratatui_color, tag_color};
+use super::state::{
+    AppState, HELP_LEGEND, Line, Source, depth_tint_color, ratatui_color, tag_color,
+};
 use crate::color::Color as TqColor;
 use ratatui::prelude::*;
 use ratatui::text::Line as RtLine;
@@ -138,9 +140,14 @@ fn dim_style(use_color: bool) -> Style {
     }
 }
 
-fn line_spans(line: &Line, use_color: bool, search: &str) -> Vec<Span<'static>> {
+fn line_spans(line: &Line, open: bool, use_color: bool, search: &str) -> Vec<Span<'static>> {
     let indent = "  ".repeat(line.depth);
-    let marker = if line.has_children { "▸ " } else { "" };
+    // Leaves are padded to the marker's width so nesting reads as columns.
+    let marker = match (line.has_children, open) {
+        (true, true) => "▾ ",
+        (true, false) => "▸ ",
+        (false, _) => "  ",
+    };
     let structural_style = if use_color {
         Style::default().fg(depth_tint_color(line.depth))
     } else {
@@ -724,6 +731,20 @@ fn selected_range(state: &AppState) -> Option<(usize, usize)> {
     })
 }
 
+/// XML's root element is not a row, so the border names it, ahead of the
+/// cursor's ancestors.
+fn tree_title(state: &AppState, max_width: usize) -> Option<String> {
+    let Source::Xml(root) = state.source else {
+        return breadcrumb(state, max_width);
+    };
+    let root = crate::json_tree::escape_display_str(&root.name);
+    let room = max_width.saturating_sub(root.chars().count() + 3);
+    match breadcrumb(state, room).filter(|_| room > 1) {
+        Some(crumb) => Some(format!("{root} › {crumb}")),
+        None => Some(root.to_string()),
+    }
+}
+
 /// The cursor node's ancestors, e.g. `users › [1843] › addr` (issue #151),
 /// cut from the *left* with `…` when too wide: the nearest ancestors are the
 /// ones that say where you are. `None` for a top-level node.
@@ -779,7 +800,8 @@ fn render_tree(frame: &mut Frame, area: Rect, state: &AppState) {
             } else {
                 ""
             };
-            let spans = line_spans(line, state.use_color, search);
+            let open = !state.collapsed.contains(&line.path);
+            let spans = line_spans(line, open, state.use_color, search);
             let is_selected = selection.is_some_and(|(lo, hi)| (lo..=hi).contains(&i));
             let mut style = Style::default();
             if i == state.cursor {
@@ -803,7 +825,7 @@ fn render_tree(frame: &mut Frame, area: Rect, state: &AppState) {
         .collect();
     let mut list_state = ListState::default().with_selected(state.cursor.checked_sub(offset));
     let mut tree_block = rounded_block(false, state.use_color);
-    if let Some(crumb) = breadcrumb(state, chunks[0].width.saturating_sub(6) as usize) {
+    if let Some(crumb) = tree_title(state, chunks[0].width.saturating_sub(6) as usize) {
         tree_block = tree_block.title(format!(" {crumb} "));
     }
     frame.render_stateful_widget(
@@ -1221,7 +1243,7 @@ mod tests {
             0,
             &["list", "[0]"],
         );
-        let spans = line_spans(&index_line, true, "");
+        let spans = line_spans(&index_line, false, true, "");
         let dim = Some(ratatui_color(TqColor::Structural));
         let key = spans.iter().find(|s| s.content.as_ref() == "[0]").unwrap();
         assert_eq!(key.style.fg, dim, "array index label dims");
@@ -1230,7 +1252,7 @@ mod tests {
         assert_eq!(sep.style.fg, dim, "separator dims");
 
         let obj_line = line("name", false, Some(("7", TqColor::Number)), 0, &["name"]);
-        let spans = line_spans(&obj_line, true, "");
+        let spans = line_spans(&obj_line, false, true, "");
         let key = spans.iter().find(|s| s.content.as_ref() == "name").unwrap();
         assert_eq!(key.style.fg, Some(ratatui_color(TqColor::Key)));
         assert!(key.style.add_modifier.contains(Modifier::BOLD));
@@ -1308,7 +1330,7 @@ mod tests {
     #[test]
     fn line_spans_for_a_container_has_no_value_segment() {
         let l = line("user", true, None, 0, &["user"]);
-        let spans = line_spans(&l, false, "");
+        let spans = line_spans(&l, false, false, "");
         assert_eq!(spans.len(), 2);
         assert!(spans[0].content.as_ref().contains('▸'));
         assert_eq!(spans[1].content.as_ref(), "user");
@@ -1323,7 +1345,7 @@ mod tests {
             1,
             &["user", "name"],
         );
-        let spans = line_spans(&l, false, "");
+        let spans = line_spans(&l, false, false, "");
         assert_eq!(spans.len(), 4);
         assert_eq!(spans[1].content.as_ref(), "name");
         assert_eq!(spans[2].content.as_ref(), ": ");
@@ -1331,18 +1353,28 @@ mod tests {
     }
 
     #[test]
+    fn the_marker_shows_open_or_closed_and_leaves_are_padded_to_match() {
+        let parent = line("user", true, None, 1, &["user"]);
+        let leaf = line("name", false, Some(("A", TqColor::Str)), 1, &["name"]);
+        let first = |l, open| line_spans(l, open, false, "")[0].content.to_string();
+        assert_eq!(first(&parent, true), "  ▾ ");
+        assert_eq!(first(&parent, false), "  ▸ ");
+        assert_eq!(first(&leaf, true), "    ");
+    }
+
+    #[test]
     fn line_spans_indent_scales_with_depth() {
         let l = line("x", false, Some(("1", TqColor::Number)), 3, &["x"]);
-        let spans = line_spans(&l, false, "");
+        let spans = line_spans(&l, false, false, "");
         assert!(spans[0].content.as_ref().starts_with("      "));
     }
 
     #[test]
     fn key_span_is_bold_when_color_is_enabled_but_not_when_disabled() {
         let l = line("user", true, None, 0, &["user"]);
-        let colored = line_spans(&l, true, "");
+        let colored = line_spans(&l, false, true, "");
         assert!(colored[1].style.add_modifier.contains(Modifier::BOLD));
-        let plain = line_spans(&l, false, "");
+        let plain = line_spans(&l, false, false, "");
         assert!(!plain[1].style.add_modifier.contains(Modifier::BOLD));
     }
 
@@ -1459,33 +1491,33 @@ mod tests {
         terminal.draw(|f| render(f, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         // +1 on both axes: the list widget's border occupies row/col 0.
-        assert!(buffer[(1, 1)].modifier.contains(Modifier::UNDERLINED));
-        assert!(buffer[(1, 2)].modifier.contains(Modifier::UNDERLINED));
-        assert!(!buffer[(1, 3)].modifier.contains(Modifier::UNDERLINED));
+        assert!(buffer[(3, 1)].modifier.contains(Modifier::UNDERLINED));
+        assert!(buffer[(3, 2)].modifier.contains(Modifier::UNDERLINED));
+        assert!(!buffer[(3, 3)].modifier.contains(Modifier::UNDERLINED));
     }
 
     #[test]
     fn search_underlines_only_the_matched_characters_not_the_whole_key() {
         let mut state = state_with(vec![line("name", false, None, 0, &["name"])], 0);
         state.searching = true;
-        state.search = "nm".to_string(); // matches 'n' (col 1) and 'm' (col 3), skipping 'a'/'e'
+        state.search = "nm".to_string(); // matches 'n' (col 3) and 'm' (col 5), skipping 'a'/'e'
         let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
         terminal.draw(|f| render(f, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         assert!(
-            buffer[(1, 1)].modifier.contains(Modifier::UNDERLINED),
+            buffer[(3, 1)].modifier.contains(Modifier::UNDERLINED),
             "'n'"
         );
         assert!(
-            !buffer[(2, 1)].modifier.contains(Modifier::UNDERLINED),
+            !buffer[(4, 1)].modifier.contains(Modifier::UNDERLINED),
             "'a' did not match and must stay plain"
         );
         assert!(
-            buffer[(3, 1)].modifier.contains(Modifier::UNDERLINED),
+            buffer[(5, 1)].modifier.contains(Modifier::UNDERLINED),
             "'m'"
         );
         assert!(
-            !buffer[(4, 1)].modifier.contains(Modifier::UNDERLINED),
+            !buffer[(6, 1)].modifier.contains(Modifier::UNDERLINED),
             "'e' did not match and must stay plain"
         );
     }
@@ -1511,8 +1543,8 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
         terminal.draw(|f| render(f, &state)).unwrap();
         let buffer = terminal.backend().buffer();
-        // depth 1 -> 2 leading indent columns, then "child" starts at col 3.
-        for col in 3..8 {
+        // depth 1 -> 2 leading indent columns, then "child" starts at col 5.
+        for col in 5..10 {
             assert!(
                 buffer[(col, 1)].modifier.contains(Modifier::UNDERLINED),
                 "col {col} of \"child\" must be underlined as a fallback"
@@ -1540,8 +1572,8 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(40, 5)).unwrap();
         terminal.draw(|f| render(f, &state)).unwrap();
         let buffer = terminal.backend().buffer();
-        assert!(buffer[(1, 1)].modifier.contains(Modifier::UNDERLINED));
-        assert!(!buffer[(1, 2)].modifier.contains(Modifier::UNDERLINED));
+        assert!(buffer[(3, 1)].modifier.contains(Modifier::UNDERLINED));
+        assert!(!buffer[(3, 2)].modifier.contains(Modifier::UNDERLINED));
     }
 
     #[test]
@@ -1685,7 +1717,7 @@ mod tests {
         // The row keeps its tag background where nothing matched, and the
         // matched characters get the search highlight on top of it.
         assert_eq!(buffer[(30, y)].bg, tag_color(3));
-        assert_eq!(buffer[(1, y)].bg, MATCH_BG);
+        assert_eq!(buffer[(3, y)].bg, MATCH_BG);
     }
 
     #[test]

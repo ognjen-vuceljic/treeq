@@ -1841,4 +1841,18 @@ mod tests {
             "the tree's key sort is a separate setting"
         );
     }
+
+    #[test]
+    fn the_xml_root_element_is_named_in_the_tree_title() {
+        let (mut state, _node) =
+            xml_export_fixture(r#"<o:orders xmlns:o="urn:o"><a><b>1</b></a></o:orders>"#);
+        let title = |s: &AppState| drawn(s, 60, 10).lines().next().unwrap().to_string();
+        assert!(title(&state).contains(" o:orders "), "{}", title(&state));
+        state.cursor = 1;
+        assert!(
+            title(&state).contains(" o:orders › a "),
+            "{}",
+            title(&state)
+        );
+    }
 }
